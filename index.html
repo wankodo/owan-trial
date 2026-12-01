@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="robots" content="noindex,nofollow">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>売上管理</title>
 <style>
   :root{
@@ -186,8 +186,7 @@ const METHODS = ["現金","PayPay","teppay"];
 const SETS = [
   { name:"ボトル", price:2500 },
   { name:"ショット", price:2000 },
-  { name:"ワイン", price:3500 },
-  { name:"FRIDAY WINE", price:3000 },
+  { name:"ワイン", price:3000 },
   { name:"戻り（チャージのみ）", price:1000 },
 ];
 const setPriceOf = name => { const s = SETS.find(x=>x.name===name); return s ? s.price : 0; };
@@ -225,7 +224,7 @@ const state = {
       details:[{date:"2026-11-28", cat:"その他", price:2000, qty:1}], paid:true, method:"現金", paidAt:"2026-11-28 23:09", cancelledAt:null },
     { id:8,  date:"2026-11-28", name:"お客様08", setName:"ショット", memo:"",
       details:[{date:"2026-11-28", cat:"ショット杯数", price:1000, qty:4}], paid:true, method:"現金", paidAt:"2026-11-28 23:31", cancelledAt:null },
-    { id:9,  date:"2026-11-28", name:"お客様09", setName:"FRIDAY WINE", memo:"",
+    { id:9,  date:"2026-11-28", name:"お客様09", setName:"ワイン", memo:"",
       details:[{date:"2026-11-28", cat:"ボトル追加", price:6500, qty:1}], paid:true, method:"teppay", paidAt:"2026-11-28 23:48", cancelledAt:null },
     { id:10, date:"2026-11-28", name:"お客様10", setName:"ボトル", memo:"",
       details:[{date:"2026-11-28", cat:"ボトル追加", price:6000, qty:1}], paid:true, method:"PayPay", paidAt:"2026-11-29 00:15", cancelledAt:null },
