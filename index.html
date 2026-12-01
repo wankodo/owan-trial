@@ -260,6 +260,7 @@ const state = {
     { id:2, date:"2026-11-29", datetime:"2026-11-30 01:10", kubun:"営業後",
       counts:{10000:3,5000:2,1000:8,500:4,100:15,50:6,10:12,5:5,1:15}, riron:51960, bikou:"" },
   ],
+  tempGrants: [],
   labor: [
     { id:1, date:"2026-11-29", staffName:"スタッフA", kubun:"時給", hours:5 },
     { id:2, date:"2026-11-28", staffName:"スタッフB", kubun:"時給", hours:6 },
@@ -346,8 +347,14 @@ function saveSession(){ try{ if(currentUser) localStorage.setItem("owan_session"
 function clearSession(){ try{ localStorage.removeItem("owan_session"); }catch(e){} }
 const BIZ_TODAY = state.date; /* 試作で「当日」とみなす営業日 */
 function myStaff(){ return currentUser ? state.staff.find(x=>x.email===currentUser.email) : null; }
-function canPast(){ const m = myStaff(); return !!(m && m.canPast); }
-function canAdd(){ const m = myStaff(); return !!(m && m.canAdd); }
+function activeGrantFor(staffId){
+  const now = new Date();
+  return (state.tempGrants || []).find(g=> g.staffId===staffId && !g.revokedAt && new Date(g.from) <= now && now <= new Date(g.until)) || null;
+}
+function baseCanAdd(){ const m = myStaff(); return !!(m && m.canAdd); }
+function canPast(){ const m = myStaff(); return !!(m && (m.canPast || activeGrantFor(m.id))); }
+function canAdd(){ const m = myStaff(); return !!(m && (m.canAdd || activeGrantFor(m.id))); }
+function fmtUntil(iso){ const d = new Date(iso), p = x => String(x).padStart(2,"0"); return (d.getMonth()+1) + "/" + d.getDate() + " " + p(d.getHours()) + ":" + p(d.getMinutes()); }
 function clampForPermission(){
   if(currentUser && !canPast()){
     if(state.date < BIZ_TODAY){ state.date = BIZ_TODAY; dateEl.value = BIZ_TODAY; }
@@ -569,7 +576,9 @@ function render(){
   tabsEl.style.display = "";
   if(ub){
     ub.style.display = "flex";
-    ub.innerHTML = `<span>${esc(currentUser.name)}</span><button class="btn small" id="logout-btn">ログアウト</button>`;
+    const myG = myStaff() ? activeGrantFor(myStaff().id) : null;
+    const grantNote = (myG && !(myStaff().canPast && myStaff().canAdd)) ? `<span class="note">一時フルアクセス（${fmtUntil(myG.until)}まで）</span>` : "";
+    ub.innerHTML = `<span>${esc(currentUser.name)}</span>${grantNote}<button class="btn small" id="logout-btn">ログアウト</button>`;
     $("#logout-btn").addEventListener("click", ()=>{ currentUser = null; clearSession(); authScreen = "login"; formMode = null; render(); });
   }
   tabsEl.querySelectorAll("button").forEach(b=> b.classList.toggle("on", b.dataset.tab===currentTab));
@@ -660,7 +669,7 @@ const VIEWS = {
 },
 /* ---- 日替わり ---- */
 "日替わり"(){
-  const list = [...state.dailies].sort((a,b)=> b.date.localeCompare(a.date));
+  const list = [...state.dailies].filter(d=> canPast() || d.date >= BIZ_TODAY).sort((a,b)=> b.date.localeCompare(a.date));
   return `
   <button class="btn add" id="add-daily">＋ 日替わりを追加</button>
   <div class="card"><h2>日替わり</h2>
@@ -673,7 +682,7 @@ const VIEWS = {
 },
 /* ---- 経費 ---- */
 "経費"(){
-  const list = [...state.expenses].sort((a,b)=> b.date.localeCompare(a.date));
+  const list = [...state.expenses].filter(e=> canPast() || e.date >= BIZ_TODAY).sort((a,b)=> b.date.localeCompare(a.date));
   return `
   <button class="btn add" id="add-expense">＋ 経費を追加</button>
   <div class="card"><h2>経費</h2>
@@ -686,7 +695,7 @@ const VIEWS = {
 },
 /* ---- 金庫確認 ---- */
 "金庫確認"(){
-  const list = [...state.vault].sort((a,b)=> b.date.localeCompare(a.date) || a.id - b.id);
+  const list = [...state.vault].filter(v=> canPast() || v.date >= BIZ_TODAY).sort((a,b)=> b.date.localeCompare(a.date) || a.id - b.id);
   return `
   <button class="btn add" id="add-vault">＋ 金庫確認を追加</button>
   <div class="card"><h2>金庫確認</h2>
@@ -785,17 +794,28 @@ const VIEWS = {
 },
 /* ---- スタッフ ---- */
 "スタッフ"(){
-  const permLabel = s => (s.canPast && s.canAdd) ? "フルアクセス" : ([s.canPast ? "過去の会計" : "", s.canAdd ? "アカウント追加" : ""].filter(Boolean).join("・") || "—");
+  const permLabel = s => {
+    if(s.canPast && s.canAdd) return "フルアクセス";
+    const g = activeGrantFor(s.id);
+    if(g) return "フルアクセス（一時・" + fmtUntil(g.until) + "まで）";
+    return [s.canPast ? "過去の会計" : "", s.canAdd ? "アカウント追加" : ""].filter(Boolean).join("・") || "—";
+  };
+  const grantList = (state.tempGrants || []).filter(g=> !g.revokedAt && new Date(g.until) >= new Date());
   return `
   ${canAdd() ? `<button class="btn add" id="add-staff">＋ スタッフを追加</button>` : ``}
   <div class="card"><h2>スタッフ</h2>
     ${state.staff.length ? `<div class="tablewrap"><table>
       <tr><th>スタッフ名</th><th>メールアドレス</th><th class="num">時給単価</th><th>在籍</th><th>権限</th><th></th></tr>
       ${state.staff.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.email||"")}</td><td class="num">${yen(s.rate)}</td><td>${esc(s.active)}${s.noLeave ? "（離籍不可）" : ""}</td><td>${permLabel(s)}</td>
-        <td class="num">${canAdd() ? `<button class="btn small" data-edit-staff="${s.id}">編集</button>` : ``}</td></tr>`).join("")}
+        <td class="num">${canAdd() ? `<button class="btn small" data-edit-staff="${s.id}">編集</button>` : ``}${baseCanAdd() && !(s.canPast && s.canAdd) && s.active==="在籍" ? ` <button class="btn small" data-grant-staff="${s.id}">一時付与</button>` : ``}</td></tr>`).join("")}
     </table></div>` : `<div class="empty">No items</div>`}
     ${canAdd() ? `` : `<p class="note" style="margin-top:8px">スタッフの登録・編集（在籍／離籍の切り替えを含む）は店主だけが行えます。</p>`}
-  </div>`;
+  </div>
+  ${grantList.length ? `<div class="card"><h2>一時付与（有効なもの）</h2>
+    ${grantList.map(g=>{ const t = state.staff.find(x=>x.id===g.staffId); return `<div class="item"><div class="head"><span class="name">${esc(t ? t.name : "?")}</span><span>${fmtUntil(g.until)}まで</span></div>
+      <div class="meta">付与した人：${esc(g.by)}${g.note ? " ・ " + esc(g.note) : ""}</div>
+      ${baseCanAdd() ? `<div class="ops"><button class="btn small danger" data-revoke-grant="${g.id}">取り消す</button></div>` : ``}</div>`; }).join("")}
+  </div>` : ``}`;
 },
 /* ---- 設定 ---- */
 "設定"(){
@@ -859,6 +879,12 @@ function bindView(){
   mainEl.querySelectorAll("[data-edit-vault]").forEach(b=> b.addEventListener("click", ()=> goForm("vault", Number(b.dataset.editVault))));
   mainEl.querySelectorAll("[data-edit-labor]").forEach(b=> b.addEventListener("click", ()=> goForm("labor", Number(b.dataset.editLabor))));
   mainEl.querySelectorAll("[data-edit-staff]").forEach(b=> b.addEventListener("click", ()=> goForm("staff", Number(b.dataset.editStaff))));
+  mainEl.querySelectorAll("[data-grant-staff]").forEach(b=> b.addEventListener("click", ()=> goForm("tempgrant", Number(b.dataset.grantStaff))));
+  mainEl.querySelectorAll("[data-revoke-grant]").forEach(b=> b.addEventListener("click", ()=>{
+    if(!confirm("この一時付与を取り消しますか？")) return;
+    const g = state.tempGrants.find(x=>x.id===Number(b.dataset.revokeGrant));
+    if(g){ g.revokedAt = new Date().toISOString(); render(); }
+  }));
   bindSlipOps(mainEl);
     if(q("#save-settings")) q("#save-settings").addEventListener("click", ()=>{
     const v = Number(q("#set-rate").value);
@@ -898,6 +924,10 @@ function initDraft(view, id){
     const s = id ? state.staff.find(x=>x.id===id) : null;
     draft = s ? {...s} : { id:null, name:"", email:"", rate:"", active:"在籍", noLeave:false, canPast:false, canAdd:false };
   }
+  if(view==="tempgrant"){
+    const tmr = new Date(Date.now() + 24*3600*1000), p = x => String(x).padStart(2,"0");
+    draft = { id:null, staffId: id, until: `${tmr.getFullYear()}-${p(tmr.getMonth()+1)}-${p(tmr.getDate())}T${p(tmr.getHours())}:${p(tmr.getMinutes())}`, note:"" };
+  }
   if(view==="checkout"){
     draft = { slipId: id, method:"現金" };
   }
@@ -912,7 +942,7 @@ function initDraft(view, id){
   if(draft && draft.id===null && currentUser) draft.by = currentUser.name; // 入力者記録
 }
 const _goForm = goForm;
-goForm = function(view, id){ if(view==="staff" && !canAdd()) return; initDraft(view, id ?? null); _goForm(view, id); };
+goForm = function(view, id){ if(view==="tempgrant" && !baseCanAdd()) return; if(view==="staff" && !canAdd()) return; initDraft(view, id ?? null); _goForm(view, id); };
 
 function formButtons(isEdit){
   return `
@@ -1058,9 +1088,22 @@ staff(){
          <p class="note" style="margin-top:6px">この人は離籍にできません</p>`
       : segHTML("active", ["在籍","離籍"], d.active)}
     <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="f-noleave" ${d.noLeave ? "checked" : ""} style="width:26px;height:26px;flex:0 0 auto"> 離籍にできない人にする</label>
-    <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="f-canpast" ${d.canPast ? "checked" : ""} style="width:26px;height:26px;flex:0 0 auto"> 過去の会計にアクセスできる</label>
-    <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="f-canadd" ${d.canAdd ? "checked" : ""} style="width:26px;height:26px;flex:0 0 auto"> アカウントを追加できる（スタッフ管理）</label>
+    <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="f-canpast" ${d.canPast ? "checked" : ""} ${baseCanAdd() ? "" : "disabled"} style="width:26px;height:26px;flex:0 0 auto"> 過去の会計にアクセスできる</label>
+    <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="f-canadd" ${d.canAdd ? "checked" : ""} ${baseCanAdd() ? "" : "disabled"} style="width:26px;height:26px;flex:0 0 auto"> アカウントを追加できる（スタッフ管理）</label>
     ${formButtons(!!d.id)}
+  </div>`;
+},
+/* ---- 一時付与 ---- */
+tempgrant(){
+  const d = draft;
+  const t = state.staff.find(x=>x.id===d.staffId);
+  return `
+  <div class="card"><h2>一時的にフルアクセスを付与</h2>
+    <p class="note" style="margin-bottom:8px">指定した日時までフルアクセス（過去の会計＋スタッフ管理）が有効になります。期間を過ぎると自動で元に戻ります。権限そのものの変更と、一時付与の発行・取消は店主だけが行えます。</p>
+    <label>対象</label><input type="text" value="${esc(t ? t.name : "")}" readonly>
+    <label>終了日時 <span class="req">*</span></label><input type="datetime-local" id="f-until" value="${esc(d.until)}">
+    <label>メモ（任意）</label><input type="text" id="f-note" value="${esc(d.note || "")}" placeholder="例：店主不在のため代理">
+    ${formButtons(false)}
   </div>`;
 },
 /* ---- 会計入力（原典どおり：表示のみの項目＋支払い方法の選択） ---- */
@@ -1132,7 +1175,7 @@ function bindForm(){
   const view = formMode.view, q = s => mainEl.querySelector(s);
   if(currentUser && !canPast()) mainEl.querySelectorAll('input[type="date"]').forEach(el=>{ el.min = BIZ_TODAY; if(el.value && el.value < BIZ_TODAY) el.value = BIZ_TODAY; });
   const backTab = view==="checkout" ? currentTab
-    : (formOrigin || { slips:"伝票一覧", dailies:"日替わり", expenses:"経費", vault:"金庫確認", labor:"人件費", staff:"スタッフ", split:"会計履歴" }[view]);
+    : (formOrigin || { slips:"伝票一覧", dailies:"日替わり", expenses:"経費", vault:"金庫確認", labor:"人件費", staff:"スタッフ", tempgrant:"スタッフ", split:"会計履歴" }[view]);
   formBtnHandlers["f-cancel"] = ()=> backTo(backTab);
   const err = msg => { q("#f-error").textContent = msg; };
 
@@ -1275,8 +1318,7 @@ function bindForm(){
       draft.name = q("#f-name").value; draft.rate = q("#f-rate").value;
       draft.email = q("#f-email").value.trim();
       draft.noLeave = q("#f-noleave").checked;
-      draft.canPast = q("#f-canpast").checked;
-      draft.canAdd = q("#f-canadd").checked;
+      if(baseCanAdd()){ draft.canPast = q("#f-canpast").checked; draft.canAdd = q("#f-canadd").checked; }
       if(draft.noLeave) draft.active = "在籍";
       const after = state.staff.map(x=> x.id===draft.id ? {...x, canAdd: draft.canAdd, active: draft.active} : x);
       if(draft.id===null || draft.id===undefined) after.push({ canAdd: draft.canAdd, active: draft.active });
@@ -1291,6 +1333,16 @@ function bindForm(){
     };
     const delBtn = q("#f-delete");
     if(delBtn) formBtnHandlers["f-delete"] = ()=>{ state.staff = state.staff.filter(x=>x.id!==draft.id); backTo("スタッフ"); };
+  }
+
+  if(view==="tempgrant"){
+    formBtnHandlers["f-save"] = ()=>{
+      const until = q("#f-until").value;
+      if(!until) return err("終了日時を指定してください");
+      if(new Date(until) <= new Date()) return err("終了日時は未来の日時を指定してください");
+      state.tempGrants.push({ id: nid(), staffId: draft.staffId, from: new Date().toISOString(), until: new Date(until).toISOString(), note: q("#f-note").value.trim(), by: currentUser.name, revokedAt: null });
+      backTo("スタッフ");
+    };
   }
 
   if(view==="checkout"){
