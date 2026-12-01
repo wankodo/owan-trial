@@ -673,7 +673,7 @@ const VIEWS = {
 },
 /* ---- 経費 ---- */
 "経費"(){
-  const list = [...state.expenses].filter(e=> canPast() || e.date >= BIZ_TODAY).sort((a,b)=> b.date.localeCompare(a.date));
+  const list = [...state.expenses].sort((a,b)=> b.date.localeCompare(a.date));
   return `
   <button class="btn add" id="add-expense">＋ 経費を追加</button>
   <div class="card"><h2>経費</h2>
@@ -686,7 +686,7 @@ const VIEWS = {
 },
 /* ---- 金庫確認 ---- */
 "金庫確認"(){
-  const list = [...state.vault].filter(v=> canPast() || v.date >= BIZ_TODAY).sort((a,b)=> b.date.localeCompare(a.date) || a.id - b.id);
+  const list = [...state.vault].sort((a,b)=> b.date.localeCompare(a.date) || a.id - b.id);
   return `
   <button class="btn add" id="add-vault">＋ 金庫確認を追加</button>
   <div class="card"><h2>金庫確認</h2>
