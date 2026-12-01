@@ -202,7 +202,7 @@ const state = {
   date: "2026-11-30",                 // 選択中の営業日
   settings: { id:"SET01", rate:40, cutover:8 },  // 歩合率（%）／営業日切替時刻（時）
   staff: [
-    { id:1, name:"スタッフA", email:"a@owan.example", rate:1300, active:"在籍", noLeave:true },
+    { id:1, name:"スタッフA", email:"a@owan.example", rate:1300, active:"在籍", noLeave:true, canPast:true, canAdd:true },
     { id:2, name:"スタッフB", email:"b@owan.example", rate:1300, active:"在籍" },
     { id:3, name:"スタッフC", email:"c@owan.example", rate:1300, active:"在籍" },
   ],
@@ -263,6 +263,8 @@ const state = {
   labor: [
     { id:1, date:"2026-11-29", staffName:"スタッフA", kubun:"時給", hours:5 },
     { id:2, date:"2026-11-28", staffName:"スタッフB", kubun:"時給", hours:6 },
+    { id:3, date:"2026-11-30", staffName:"スタッフA", kubun:"時給", hours:4 },
+    { id:4, date:"2026-11-30", staffName:"スタッフB", kubun:"時給", hours:3 },
   ],
 };
 
@@ -342,6 +344,16 @@ let currentUser = null;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; /* ログイン保持は1週間 */
 function saveSession(){ try{ if(currentUser) localStorage.setItem("owan_session", JSON.stringify({ email: currentUser.email, at: Date.now() })); }catch(e){} }
 function clearSession(){ try{ localStorage.removeItem("owan_session"); }catch(e){} }
+const BIZ_TODAY = state.date; /* 試作で「当日」とみなす営業日 */
+function myStaff(){ return currentUser ? state.staff.find(x=>x.email===currentUser.email) : null; }
+function canPast(){ const m = myStaff(); return !!(m && m.canPast); }
+function canAdd(){ const m = myStaff(); return !!(m && m.canAdd); }
+function clampForPermission(){
+  if(currentUser && !canPast()){
+    if(state.date < BIZ_TODAY){ state.date = BIZ_TODAY; dateEl.value = BIZ_TODAY; }
+    if(currentTab === "伝票一覧（全件）") currentTab = "伝票一覧";
+  }
+}
 function restoreSession(){
   try{
     const ses = JSON.parse(localStorage.getItem("owan_session") || "null");
@@ -378,7 +390,7 @@ function tabHidden(){
   }catch(e){}
   return [];
 }
-function visibleTabs(){ const h = tabHidden(); return tabOrder().filter(t => !h.includes(t)); }
+function visibleTabs(){ const h = tabHidden(); return tabOrder().filter(t => !h.includes(t) && (t !== "伝票一覧（全件）" || !currentUser || canPast())); }
 function applyTabOrder(){
   tabsEl.innerHTML = `<div class="tabscroll">${visibleTabs().map(t=>`<button data-tab="${t}">${t}</button>`).join("")}</div>`;
   bindTabs();
@@ -441,7 +453,7 @@ syncModeBtns();
 
 
 function renderAuth(){
-  const demoNote = `<p class="note" style="margin-top:16px">試作版のデモ用：スタッフA＝a@owan.example／スタッフB＝b@owan.example／スタッフC＝c@owan.example（パスワードは何でも通ります）。</p>`;
+  const demoNote = `<p class="note" style="margin-top:16px">試作版のデモ用：スタッフA＝a@owan.example／スタッフB＝b@owan.example／スタッフC＝c@owan.example（パスワードは何でも通ります）。スタッフAは店主役でフルアクセス、BとCは通常スタッフです。</p>`;
   if(authScreen==="login"){
     mainEl.innerHTML = `
     <div class="card auth">
@@ -550,6 +562,10 @@ function render(){
     window.scrollTo(0,0);
     return;
   }
+  clampForPermission();
+  dateEl.min = canPast() ? "" : BIZ_TODAY;
+  const tabSig = visibleTabs().join("|");
+  if(tabSig !== render._tabSig){ render._tabSig = tabSig; applyTabOrder(); }
   tabsEl.style.display = "";
   if(ub){
     ub.style.display = "flex";
@@ -657,7 +673,7 @@ const VIEWS = {
 },
 /* ---- 経費 ---- */
 "経費"(){
-  const list = [...state.expenses].sort((a,b)=> b.date.localeCompare(a.date));
+  const list = [...state.expenses].filter(e=> canPast() || e.date >= BIZ_TODAY).sort((a,b)=> b.date.localeCompare(a.date));
   return `
   <button class="btn add" id="add-expense">＋ 経費を追加</button>
   <div class="card"><h2>経費</h2>
@@ -670,7 +686,7 @@ const VIEWS = {
 },
 /* ---- 金庫確認 ---- */
 "金庫確認"(){
-  const list = [...state.vault].sort((a,b)=> b.date.localeCompare(a.date) || a.id - b.id);
+  const list = [...state.vault].filter(v=> canPast() || v.date >= BIZ_TODAY).sort((a,b)=> b.date.localeCompare(a.date) || a.id - b.id);
   return `
   <button class="btn add" id="add-vault">＋ 金庫確認を追加</button>
   <div class="card"><h2>金庫確認</h2>
@@ -704,20 +720,24 @@ const VIEWS = {
 },
 /* ---- 人件費 ---- */
 "人件費"(){
-  const list = [...state.labor].sort((a,b)=> b.date.localeCompare(a.date));
+  const mine = currentUser ? currentUser.name : "";
+  const all = [...state.labor].sort((a,b)=> b.date.localeCompare(a.date));
+  const limited = !canPast();
+  const list = limited ? all.filter(l=> l.date >= BIZ_TODAY || l.staffName === mine) : all;
   return `
   <button class="btn add" id="add-labor">＋ 勤務記録を追加</button>
   <div class="card"><h2>人件費</h2>
     ${list.length ? `<div class="tablewrap"><table>
       <tr><th>営業日</th><th>名前</th><th>区分</th><th class="num">金額</th><th></th></tr>
-      ${list.map(l=>`<tr><td>${esc(l.date)}</td><td>${esc(l.staffName)}</td><td>${l.kubun==="時給" ? `時給（${esc(l.hours)}時間）` : esc(l.kubun)}</td><td class="num">${yen(laborAmount(l))}</td>
-        <td class="num"><button class="btn small" data-edit-labor="${l.id}">編集</button></td></tr>`).join("")}
+      ${list.map(l=>{ const ro = limited && l.date < BIZ_TODAY; return `<tr><td>${esc(l.date)}</td><td>${esc(l.staffName)}</td><td>${l.kubun==="時給" ? `時給（${esc(l.hours)}時間）` : esc(l.kubun)}</td><td class="num">${yen(laborAmount(l))}</td>
+        <td class="num">${ro ? "" : `<button class="btn small" data-edit-labor="${l.id}">編集</button>`}</td></tr>`; }).join("")}
     </table></div>` : `<div class="empty">No items</div>`}
+    ${limited ? `<p class="note" style="margin-top:8px">過去分は自分の報酬だけが表示されます（閲覧のみ）。</p>` : ``}
   </div>`;
 },
 /* ---- 会計履歴 ---- */
 "会計履歴"(){
-  const rows = [...state.payments].sort((a,b)=> String(b.paidAt).localeCompare(String(a.paidAt)));
+  const rows = [...state.payments].filter(p=> canPast() || p.date >= BIZ_TODAY).sort((a,b)=> String(b.paidAt).localeCompare(String(a.paidAt)));
   return `
   <button class="btn add" id="add-split">＋ 割り勘会計</button>
   <div class="card"><h2>会計履歴</h2>
@@ -731,7 +751,7 @@ const VIEWS = {
 },
 /* ---- 売上一覧（日次集計） ---- */
 "売上一覧"(){
-  const dates = [...new Set(state.slips.map(s=>s.date))].sort().reverse();
+  const dates = [...new Set(state.slips.map(s=>s.date))].filter(d=> canPast() || d >= BIZ_TODAY).sort().reverse();
   return `
   <div class="card"><h2>売上一覧</h2>
     ${dates.length ? `<div class="tablewrap"><table>
@@ -765,14 +785,16 @@ const VIEWS = {
 },
 /* ---- スタッフ ---- */
 "スタッフ"(){
+  const permLabel = s => (s.canPast && s.canAdd) ? "フルアクセス" : ([s.canPast ? "過去の会計" : "", s.canAdd ? "アカウント追加" : ""].filter(Boolean).join("・") || "—");
   return `
-  <button class="btn add" id="add-staff">＋ スタッフを追加</button>
+  ${canAdd() ? `<button class="btn add" id="add-staff">＋ スタッフを追加</button>` : ``}
   <div class="card"><h2>スタッフ</h2>
     ${state.staff.length ? `<div class="tablewrap"><table>
-      <tr><th>スタッフ名</th><th>メールアドレス</th><th class="num">時給単価</th><th>在籍</th><th></th></tr>
-      ${state.staff.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.email||"")}</td><td class="num">${yen(s.rate)}</td><td>${esc(s.active)}${s.noLeave ? "（離籍不可）" : ""}</td>
-        <td class="num"><button class="btn small" data-edit-staff="${s.id}">編集</button></td></tr>`).join("")}
+      <tr><th>スタッフ名</th><th>メールアドレス</th><th class="num">時給単価</th><th>在籍</th><th>権限</th><th></th></tr>
+      ${state.staff.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.email||"")}</td><td class="num">${yen(s.rate)}</td><td>${esc(s.active)}${s.noLeave ? "（離籍不可）" : ""}</td><td>${permLabel(s)}</td>
+        <td class="num">${canAdd() ? `<button class="btn small" data-edit-staff="${s.id}">編集</button>` : ``}</td></tr>`).join("")}
     </table></div>` : `<div class="empty">No items</div>`}
+    ${canAdd() ? `` : `<p class="note" style="margin-top:8px">スタッフの登録・編集（在籍／離籍の切り替えを含む）は店主だけが行えます。</p>`}
   </div>`;
 },
 /* ---- 設定 ---- */
@@ -874,7 +896,7 @@ function initDraft(view, id){
   }
   if(view==="staff"){
     const s = id ? state.staff.find(x=>x.id===id) : null;
-    draft = s ? {...s} : { id:null, name:"", email:"", rate:"", active:"在籍", noLeave:false };
+    draft = s ? {...s} : { id:null, name:"", email:"", rate:"", active:"在籍", noLeave:false, canPast:false, canAdd:false };
   }
   if(view==="checkout"){
     draft = { slipId: id, method:"現金" };
@@ -890,7 +912,7 @@ function initDraft(view, id){
   if(draft && draft.id===null && currentUser) draft.by = currentUser.name; // 入力者記録
 }
 const _goForm = goForm;
-goForm = function(view, id){ initDraft(view, id ?? null); _goForm(view, id); };
+goForm = function(view, id){ if(view==="staff" && !canAdd()) return; initDraft(view, id ?? null); _goForm(view, id); };
 
 function formButtons(isEdit){
   return `
@@ -1036,6 +1058,8 @@ staff(){
          <p class="note" style="margin-top:6px">この人は離籍にできません</p>`
       : segHTML("active", ["在籍","離籍"], d.active)}
     <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="f-noleave" ${d.noLeave ? "checked" : ""} style="width:26px;height:26px;flex:0 0 auto"> 離籍にできない人にする</label>
+    <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="f-canpast" ${d.canPast ? "checked" : ""} style="width:26px;height:26px;flex:0 0 auto"> 過去の会計にアクセスできる</label>
+    <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="f-canadd" ${d.canAdd ? "checked" : ""} style="width:26px;height:26px;flex:0 0 auto"> アカウントを追加できる（スタッフ管理）</label>
     ${formButtons(!!d.id)}
   </div>`;
 },
@@ -1106,6 +1130,7 @@ const FORM_BARS = {
 function bindForm(){
   formBtnHandlers = {};
   const view = formMode.view, q = s => mainEl.querySelector(s);
+  if(currentUser && !canPast()) mainEl.querySelectorAll('input[type="date"]').forEach(el=>{ el.min = BIZ_TODAY; if(el.value && el.value < BIZ_TODAY) el.value = BIZ_TODAY; });
   const backTab = view==="checkout" ? currentTab
     : (formOrigin || { slips:"伝票一覧", dailies:"日替わり", expenses:"経費", vault:"金庫確認", labor:"人件費", staff:"スタッフ", split:"会計履歴" }[view]);
   formBtnHandlers["f-cancel"] = ()=> backTo(backTab);
@@ -1250,7 +1275,12 @@ function bindForm(){
       draft.name = q("#f-name").value; draft.rate = q("#f-rate").value;
       draft.email = q("#f-email").value.trim();
       draft.noLeave = q("#f-noleave").checked;
+      draft.canPast = q("#f-canpast").checked;
+      draft.canAdd = q("#f-canadd").checked;
       if(draft.noLeave) draft.active = "在籍";
+      const after = state.staff.map(x=> x.id===draft.id ? {...x, canAdd: draft.canAdd, active: draft.active} : x);
+      if(draft.id===null || draft.id===undefined) after.push({ canAdd: draft.canAdd, active: draft.active });
+      if(!after.some(x=> x.canAdd && x.active==="在籍")) return err("アカウントを追加できる人がいなくなります");
       if(!draft.name.trim()) return err("スタッフ名を入力してください");
       if(!draft.email) return err("メールアドレスを入力してください");
       if(draft.rate==="") return err("時給単価を入力してください");
