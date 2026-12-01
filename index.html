@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
+<meta name="robots" content="noindex, nofollow">
 <meta charset="UTF-8">
-<meta name="robots" content="noindex,nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>売上管理</title>
 <style>
@@ -314,8 +314,8 @@ function nowStamp(){
   return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 /* 明細カテゴリ（原典は選択式の8種）。単価_保存はカテゴリを選ぶとマスタ価格を自動入力する。
-   原典では単価は入力不可だが、ボトル追加・シャンパン・オプション・その他は品目で金額が変わり、
-   その単価の決まり方が未確認のため、実務優先で単価欄は編集可能なままにしている。 */
+   ボトル追加・シャンパンは銘柄（本家シートのボトルマスタ／シャンパンマスタ）を選ぶとその金額が入る。
+   オプション・その他は品目で金額が変わるため手入力。単価欄は実務優先で編集可能なままにしている。 */
 const DETAIL_CATS = ["ポット追加","日替り","ボトル追加","ショット杯数","シャンパン","料理","オプション","その他"];
 function catPrice(cat, date){
   switch(cat){
@@ -323,9 +323,25 @@ function catPrice(cat, date){
     case "日替り": { const d = state.dailies.find(x=>x.date===date); return d ? Number(d.price)||0 : 700; }
     case "ショット杯数": return 1000;
     case "料理": return 600;
-    default: return 0; // ボトル追加・シャンパン・オプション・その他は品目で変わるため手入力
+    default: return 0; // ボトル追加・シャンパンは銘柄選択で入る。オプション・その他は手入力
   }
 }
+/* 銘柄マスタ（本家シートのボトルマスタ／シャンパンマスタの実データ） */
+const BOTTLES = [
+  ["金宮",4000],["金宮1/2",2000],["鏡月",4000],["鏡月1/2",2000],["神の河",4500],["神の河1/2",2250],
+  ["黒霧島",4500],["黒霧島1/2",2250],["茜霧島",5000],["茜霧島1/2",2500],["赤霧島",5000],["赤霧島1/2",2500],
+  ["ダイヤメ",5000],["ダイヤメ1/2",2500],["角",6000],["角1/2",3000],["瑞泉",5000],["瑞泉1/2",2500],
+  ["メーカーズ",8000],["メーカーズ1/2",4000],["サファイア",7000],["サファイア1/2",3500],["ハーパー",9000],["ハーパー1/2",4500],["サービス",0]
+].map(([name,price])=>({name,price}));
+const CHAMPAGNES = [
+  ["ワイン赤",2000],["ワイン白",2000],["スパークリング",3000],["ノンアルスパ",3000],["カフェドパリ",5000],
+  ["モエ白",18000],["ヴーヴクリコ",22000],["モエネク",27000],["モエロゼ",30000],["アイスインペリアル",32000],
+  ["オリシャン",15000],["ノンアルオリシャン",13000],["良いグレードのワイン",7000],["アクスタ",1000],
+  ["ワイン赤 1/2",1000],["ワイン白 1/2",1000],["スパークリング 1/2",1500],["カフェドパリ 1/2",2500],
+  ["モエ白 1/2",9000],["ヴーヴクリコ 1/2",11000],["モエネク 1/2",13500],["モエロゼ 1/2",15000],
+  ["アイスインペリアル 1/2",16000],["オリシャン 1/2",7500],["ノンアルオリシャン 1/2",6500]
+].map(([name,price])=>({name,price}));
+function brandList(cat){ return cat==="ボトル追加" ? BOTTLES : cat==="シャンパン" ? CHAMPAGNES : null; }
 /* 会計履歴は支払い単位で保持する（割り勘会計は複数伝票を1件にまとめるため）。
    初期データは既存の会計済み伝票から1伝票＝1件で生成する。 */
 state.payments = state.slips.filter(s=>s.paidAt).map(s=>({
@@ -987,6 +1003,12 @@ slips(){
           ${DETAIL_CATS.map(c=>`<option value="${esc(c)}" ${c===dt.cat ? "selected" : ""}>${esc(c)}</option>`).join("")}
           ${dt.cat && !DETAIL_CATS.includes(dt.cat) ? `<option value="${esc(dt.cat)}" selected>${esc(dt.cat)}</option>` : ""}
         </select>
+        ${brandList(dt.cat) ? `<label>銘柄 <span class="req">*</span></label>
+        <select class="d-brand">
+          <option value="">選択してください</option>
+          ${brandList(dt.cat).map(b=>`<option value="${esc(b.name)}" data-price="${b.price}" ${b.name===dt.item && Number(b.price)===Number(dt.price) ? "selected" : ""}>${esc(b.name)}（${yen(b.price)}）</option>`).join("")}
+          ${dt.item && !brandList(dt.cat).some(b=>b.name===dt.item && Number(b.price)===Number(dt.price)) ? `<option value="${esc(dt.item)}" selected>${esc(dt.item)}</option>` : ""}
+        </select>` : ""}
         <label>単価_保存 <span class="req">*</span></label><input type="number" class="d-price" value="${esc(dt.price)}" min="0">
         <label>数量 <span class="req">*</span></label>
         <div class="stepper">
@@ -1121,7 +1143,7 @@ checkout(){
     <label>明細</label>
     ${s.details.length ? `<div class="tablewrap"><table>
       <tr><th>カテゴリ</th><th class="num">単価_保存</th><th class="num">数量</th><th class="num">金額</th></tr>
-      ${s.details.map(dt=>`<tr><td>${esc(dt.cat)}</td><td class="num">${yen(dt.price)}</td><td class="num">${esc(dt.qty)}</td><td class="num">${yen((Number(dt.price)||0)*(Number(dt.qty)||0))}</td></tr>`).join("")}
+      ${s.details.map(dt=>`<tr><td>${esc(dt.cat)}${dt.item ? "（" + esc(dt.item) + "）" : ""}</td><td class="num">${yen(dt.price)}</td><td class="num">${esc(dt.qty)}</td><td class="num">${yen((Number(dt.price)||0)*(Number(dt.qty)||0))}</td></tr>`).join("")}
     </table></div>` : `<div class="empty">明細なし</div>`}
     <p class="note" style="margin-top:8px">セット：${esc(s.setName)}（${yen(setPriceOf(s.setName))}）</p>
     <div style="margin-top:18px"><button class="btn primary" id="f-checkout-confirm">会計を確定する</button></div>
@@ -1184,6 +1206,8 @@ function bindForm(){
       mainEl.querySelectorAll("[data-drow]").forEach((row,i)=>{
         draft.details[i].date  = row.querySelector(".d-date").value;
         draft.details[i].cat   = row.querySelector(".d-cat").value;
+        const bs = row.querySelector(".d-brand");
+        if(bs) draft.details[i].item = bs.value;
         draft.details[i].price = row.querySelector(".d-price").value;
         draft.details[i].qty   = row.querySelector(".d-qty").value;
       });
@@ -1196,8 +1220,16 @@ function bindForm(){
     mainEl.querySelector(".card").addEventListener("input", updTotal);
     mainEl.querySelectorAll("[data-drow]").forEach((row,i)=>{
       row.querySelector(".d-cat").addEventListener("change", e=>{
-        const date = row.querySelector(".d-date").value || draft.date || state.date;
-        row.querySelector(".d-price").value = catPrice(e.target.value, date);
+        syncHead(); syncDetails();
+        draft.details[i].cat = e.target.value;
+        draft.details[i].item = "";
+        draft.details[i].price = catPrice(e.target.value, draft.details[i].date || draft.date || state.date);
+        render();
+      });
+      const brandSel = row.querySelector(".d-brand");
+      if(brandSel) brandSel.addEventListener("change", e=>{
+        const opt = e.target.selectedOptions[0];
+        if(opt && opt.dataset.price) row.querySelector(".d-price").value = opt.dataset.price;
         updTotal();
       });
       row.querySelector(".d-minus").addEventListener("click", ()=>{ const inp = row.querySelector(".d-qty"); inp.value = Math.max(1,(Number(inp.value)||1)-1); updTotal(); });
@@ -1211,7 +1243,8 @@ function bindForm(){
       if(!draft.name.trim()) return err("名前を入力してください");
       if(!draft.setName) return err("セット選択を選んでください");
       for(const dt of draft.details){ if(!dt.cat.trim() || dt.price==="" || !(Number(dt.qty)>0)) return err("明細のカテゴリ・単価_保存・数量を入力してください"); }
-      draft.details = draft.details.map(dt=>({ date: dt.date || draft.date, cat: dt.cat.trim(), price: Number(dt.price), qty: Number(dt.qty) }));
+      for(const dt of draft.details){ if(brandList(dt.cat) && !(dt.item || "").trim()) return err("ボトル追加・シャンパンは銘柄を選択してください"); }
+      draft.details = draft.details.map(dt=>({ date: dt.date || draft.date, cat: dt.cat.trim(), item: (dt.item || "").trim(), price: Number(dt.price), qty: Number(dt.qty) }));
       if(draft.id){ const i = state.slips.findIndex(x=>x.id===draft.id); state.slips[i] = {...state.slips[i], ...draft}; }
       else { draft.id = nid(); state.slips.push(draft); }
       backTo(formOrigin || "伝票一覧");
